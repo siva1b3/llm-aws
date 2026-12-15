@@ -1,0 +1,45 @@
+---
+- name: "[CODE-SERVER-INSTALL | CSI001] Check whether code-server is installed"
+  become: false
+  ansible.builtin.command: code-server --version
+  register: dev_code_server_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "[CODE-SERVER-INSTALL | CSI002] Install code-server dependencies"
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    state: present
+    name:
+      - curl
+      - ca-certificates
+      - git
+      - tar
+      - gzip
+      - python3
+
+- name: "[CODE-SERVER-INSTALL | CSI003] Install code-server using the official installer"
+  become: true
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL https://code-server.dev/install.sh | sh
+  args:
+    executable: /bin/bash
+  when:
+    - dev_code_server_check.rc != 0
+    - not ansible_check_mode
+
+- name: "[CODE-SERVER-INSTALL | CSI004] Verify code-server installation"
+  become: false
+  ansible.builtin.command: code-server --version
+  register: dev_code_server_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: "[CODE-SERVER-INSTALL | CSI005] Show code-server installation version"
+  ansible.builtin.debug:
+    msg: "{{ dev_code_server_version.stdout }}"
+  when: not ansible_check_mode

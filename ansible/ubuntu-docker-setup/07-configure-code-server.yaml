@@ -1,0 +1,95 @@
+---
+- name: "[CODE-SERVER-CONFIG | CSC001] Configure code-server for the SSH login user"
+  when: not ansible_check_mode
+  block:
+    - name: "[CODE-SERVER-CONFIG | CSC002] Identify the login user's home directory"
+      become: false
+      ansible.builtin.command: printenv HOME
+      register: dev_server_home
+      changed_when: false
+
+    - name: "[CODE-SERVER-CONFIG | CSC003] Create the user configuration directory"
+      become: false
+      ansible.builtin.file:
+        path: "{{ dev_server_home.stdout }}/.config/code-server"
+        state: directory
+        mode: '0700'
+
+    - name: "[CODE-SERVER-CONFIG | CSC004] Check for an existing configuration"
+      become: false
+      ansible.builtin.stat:
+        path: "{{ dev_server_home.stdout }}/.config/code-server/config.yaml"
+      register: dev_code_server_config_stat
+
+    - name: "[CODE-SERVER-CONFIG | CSC005] Generate a password for a new configuration"
+      become: false
+      ansible.builtin.command:
+        argv: [python3, -c, 'import secrets; print(secrets.token_urlsafe(32))']
+      register: dev_code_server_password
+      changed_when: false
+      no_log: true
+      when: not dev_code_server_config_stat.stat.exists
+
+    - name: "[CODE-SERVER-CONFIG | CSC006] Create a secure default configuration"
+      become: false
+      ansible.builtin.copy:
+        dest: "{{ dev_server_home.stdout }}/.config/code-server/config.yaml"
+        mode: '0600'
+        force: false
+        content: |
+          bind-addr: 127.0.0.1:8080
+          auth: password
+          password: {{ dev_code_server_password.stdout | to_json }}
+          cert: false
+      no_log: true
+      when: not dev_code_server_config_stat.stat.exists
+
+    - name: "[CODE-SERVER-CONFIG | CSC007] Restrict access to the configuration file"
+      become: false
+      ansible.builtin.file:
+        path: "{{ dev_server_home.stdout }}/.config/code-server/config.yaml"
+        state: file
+        mode: '0600'
+
+    - name: "[CODE-SERVER-CONFIG | CSC008] Read the configuration without exposing credentials"
+      become: false
+      ansible.builtin.slurp:
+        src: "{{ dev_server_home.stdout }}/.config/code-server/config.yaml"
+      register: dev_code_server_config_raw
+      no_log: true
+
+    - name: "[CODE-SERVER-CONFIG | CSC009] Evaluate the configuration security policy"
+      ansible.builtin.set_fact:
+        dev_code_server_config_safe: >-
+          {{ config.get('bind-addr') == '127.0.0.1:8080'
+             and config.get('auth') == 'password'
+             and (config.get('password', '') or config.get('hashed-password', '')) | length > 0
+             and not config.get('cert', false) }}
+      vars:
+        config: "{{ dev_code_server_config_raw.content | b64decode | from_yaml }}"
+      no_log: true
+
+    - name: "[CODE-SERVER-CONFIG | CSC010] Require loopback binding and password authentication"
+      ansible.builtin.assert:
+        that:
+          - dev_code_server_config_safe | bool
+        fail_msg: >-
+          Existing code-server configuration differs from the required local-only HTTP
+          configuration (127.0.0.1:8080, password authentication, no TLS).
+          Review it manually. Existing configuration values have not been overwritten.
+
+    - name: "[CODE-SERVER-CONFIG | CSC011] Enable and start the per-user systemd service"
+      become: true
+      ansible.builtin.systemd_service:
+        name: "code-server@{{ dev_login_user.stdout }}.service"
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: "[CODE-SERVER-CONFIG | CSC012] Show secure access instructions"
+      ansible.builtin.debug:
+        msg:
+          - 'From your local computer: ssh -N -L 8080:127.0.0.1:8080 {{ dev_login_user.stdout }}@{{ ansible_host | default(inventory_hostname) }}'
+          - 'Open http://127.0.0.1:8080 in your local browser.'
+          - 'On the server, read your password privately from ~/.config/code-server/config.yaml.'
+          - 'Do not expose TCP 8080 publicly.'

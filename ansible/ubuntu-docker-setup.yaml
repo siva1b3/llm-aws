@@ -17,5 +17,20 @@
     - name: "[DOCKER-CONFIG | DKC000] Configure Docker"
       ansible.builtin.import_tasks: ubuntu-docker-setup/04-configure-docker.yaml
 
-    - name: "[VERIFY | VER000] Verify installations"
+    - name: "[VERIFY | VER000] Verify base installations"
       ansible.builtin.import_tasks: ubuntu-docker-setup/05-verify.yaml
+
+    - name: "[CODE-SERVER-INSTALL | CSI000] Install code-server"
+      ansible.builtin.import_tasks: ubuntu-docker-setup/06-install-code-server.yaml
+
+    - name: "[CODE-SERVER-CONFIG | CSC000] Configure code-server"
+      ansible.builtin.import_tasks: ubuntu-docker-setup/07-configure-code-server.yaml
+
+    - name: "[CODEX-INSTALL | CXI000] Install Codex CLI"
+      ansible.builtin.import_tasks: ubuntu-docker-setup/08-install-codex.yaml
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE000] Install code-server extensions"
+      ansible.builtin.import_tasks: ubuntu-docker-setup/09-install-code-server-extensions.yaml
+
+    - name: "[DEV-ENV-VERIFY | DEVV000] Verify complete development environment"
+      ansible.builtin.import_tasks: ubuntu-docker-setup/10-verify-dev-environment.yaml

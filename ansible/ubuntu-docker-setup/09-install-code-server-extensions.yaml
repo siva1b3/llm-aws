@@ -1,0 +1,87 @@
+---
+- name: "[CODE-SERVER-EXTENSIONS | CSE001] Define requested extension versions"
+  ansible.builtin.set_fact:
+    dev_code_server_extensions_requested:
+      - 'ms-azuretools.vscode-containers@2.5.3'
+      - 'docker.docker@0.19.2'
+      - 'aykutsarac.jsoncrack-vscode@5.1.0'
+      - 'ms-python.vscode-pylance@2026.4.1'
+      - 'ms-toolsai.jupyter@2025.9.1'
+      - 'magicstack.magicpython@1.1.0'
+      - 'christian-kohler.path-intellisense@2.10.0'
+      - 'ms-python.python@2026.10.0'
+      - 'jakob101.relativepath@1.5.0'
+      - 'charliermarsh.ruff@2026.96.0'
+    # Pylance is licensed for official Microsoft products, not Coder code-server.
+    dev_code_server_extensions_excluded:
+      - 'ms-python.vscode-pylance@2026.4.1'
+
+- name: "[CODE-SERVER-EXTENSIONS | CSE002] Determine installable extension requests"
+  ansible.builtin.set_fact:
+    dev_code_server_extensions_target: >-
+      {{ dev_code_server_extensions_requested
+         | reject('in', dev_code_server_extensions_excluded) | list }}
+
+- name: "[CODE-SERVER-EXTENSIONS | CSE003] Explain excluded extensions"
+  ansible.builtin.debug:
+    msg: >-
+      Not installing {{ dev_code_server_extensions_excluded | join(', ') }}:
+      Pylance is restricted to official Microsoft products. No substitute is installed automatically.
+
+- name: "[CODE-SERVER-EXTENSIONS | CSE004] Install requested extensions for the login user"
+  become: false
+  when: not ansible_check_mode
+  block:
+    - name: "[CODE-SERVER-EXTENSIONS | CSE005] List installed extensions with versions"
+      ansible.builtin.command:
+        argv: [code-server, --list-extensions, --show-versions]
+      register: dev_code_server_extensions_before
+      changed_when: false
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE006] Install only missing or mismatched exact versions"
+      ansible.builtin.command:
+        argv: [code-server, --install-extension, "{{ item }}", --force]
+      loop: "{{ dev_code_server_extensions_target }}"
+      loop_control:
+        label: "{{ item }}"
+      register: dev_code_server_extension_install
+      changed_when: dev_code_server_extension_install.rc == 0
+      # Continue to try all versions, then report missing ones from actual inventory.
+      failed_when: false
+      when: item | lower not in (dev_code_server_extensions_before.stdout_lines | map('trim') | map('lower') | list)
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE007] Report installation errors without hiding unavailable versions"
+      ansible.builtin.debug:
+        msg:
+          - "Extension: {{ item.item }}"
+          - "Exit status: {{ item.rc }}"
+          - "Output: {{ item.stdout | default('') }}"
+          - "Error: {{ item.stderr | default('') }}"
+      loop: "{{ dev_code_server_extension_install.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - not (item.skipped | default(false))
+        - item.rc | default(0) != 0
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE008] Refresh the installed extension inventory"
+      ansible.builtin.command:
+        argv: [code-server, --list-extensions, --show-versions]
+      register: dev_code_server_extensions_after
+      changed_when: false
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE009] Identify exact versions still missing"
+      ansible.builtin.set_fact:
+        dev_code_server_extensions_missing: >-
+          {{ dev_code_server_extensions_target | map('lower')
+             | difference(dev_code_server_extensions_after.stdout_lines | map('trim') | map('lower') | list)
+             | sort }}
+
+    - name: "[CODE-SERVER-EXTENSIONS | CSE010] Report the extension installation result"
+      ansible.builtin.debug:
+        msg:
+          - "Installed inventory: {{ dev_code_server_extensions_after.stdout_lines }}"
+          - "Missing exact versions: {{ dev_code_server_extensions_missing }}"
+          - "Excluded: {{ dev_code_server_extensions_excluded }}"
+          - 'A missing version may require a compatible release from Open VSX or a legally distributed VSIX.'
+          - 'No automatic fallback to another version is performed.'

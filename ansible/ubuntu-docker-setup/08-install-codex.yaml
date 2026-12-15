@@ -1,0 +1,87 @@
+---
+- name: "[CODEX-INSTALL | CDX001] Ensure Codex installer dependencies are present"
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    state: present
+    name:
+      - curl
+      - ca-certificates
+      - tar
+      - gzip
+
+- name: "[CODEX-INSTALL | CDX002] Install and configure Codex for the regular login user"
+  become: false
+  when: not ansible_check_mode
+  block:
+    - name: "[CODEX-INSTALL | CDX003] Identify the login user's home directory"
+      ansible.builtin.command: printenv HOME
+      register: dev_codex_home
+      changed_when: false
+
+    - name: "[CODEX-INSTALL | CDX004] Check for an existing Codex executable"
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -lc
+          - 'export PATH="$HOME/.local/bin:$PATH"; command -v codex && codex --version'
+      register: dev_codex_check
+      changed_when: false
+      failed_when: false
+
+    - name: "[CODEX-INSTALL | CDX005] Install Codex CLI with the official installer"
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -fsSL https://chatgpt.com/codex/install.sh | sh
+      args:
+        executable: /bin/bash
+      environment:
+        CODEX_INSTALL_DIR: "{{ dev_codex_home.stdout }}/.local/bin"
+      when: dev_codex_check.rc != 0
+
+    - name: "[CODEX-INSTALL | CDX006] Identify the active Bash login profile"
+      ansible.builtin.shell: |
+        for profile in .bash_profile .bash_login .profile; do
+          if [ -f "$HOME/$profile" ]; then
+            printf '%s\n' "$HOME/$profile"
+            exit 0
+          fi
+        done
+        printf '%s\n' "$HOME/.profile"
+      args:
+        executable: /bin/bash
+      register: dev_codex_login_profile
+      changed_when: false
+
+    - name: "[CODEX-INSTALL | CDX007] Make the local binary directory available in Bash"
+      ansible.builtin.blockinfile:
+        path: "{{ item }}"
+        create: true
+        marker: '# {mark} ANSIBLE MANAGED CODEX PATH'
+        block: |
+          case ":$PATH:" in
+            *":$HOME/.local/bin:"*) ;;
+            *) export PATH="$HOME/.local/bin:$PATH" ;;
+          esac
+      loop:
+        - "{{ dev_codex_login_profile.stdout }}"
+        - "{{ dev_codex_home.stdout }}/.bashrc"
+
+    - name: "[CODEX-INSTALL | CDX008] Verify Codex in a fresh login shell"
+      ansible.builtin.command:
+        argv: [bash, -lc, 'command -v codex && codex --version']
+      register: dev_codex_version
+      changed_when: false
+
+    - name: "[CODEX-INSTALL | CDX009] Show installed executable and version"
+      ansible.builtin.debug:
+        msg: "{{ dev_codex_version.stdout_lines }}"
+
+    - name: "[CODEX-INSTALL | CDX010] Explain manual authentication"
+      ansible.builtin.debug:
+        msg:
+          - 'Run exec bash -l in your existing SSH terminal if needed.'
+          - 'Run codex login --device-auth as the regular login user.'
+          - 'Complete the browser authorization and run codex login status.'
+          - 'Ansible does not perform interactive authentication or store Codex credentials.'

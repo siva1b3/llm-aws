@@ -1,0 +1,86 @@
+---
+- name: "[DEV-ENV-VERIFY | DEVV001] Verify code-server and Codex"
+  when: not ansible_check_mode
+  block:
+    - name: "[DEV-ENV-VERIFY | DEVV002] Check installed tools and the code-server service"
+      become: false
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - {label: code-server, argv: [code-server, --version]}
+        - {label: code-server service, argv: [systemctl, is-active, 'code-server@{{ dev_login_user.stdout }}.service']}
+        - {label: Codex login shell, argv: [bash, -lc, 'command -v codex && codex --version']}
+        - {label: Codex app-server help, argv: [bash, -lc, 'codex app-server --help']}
+      loop_control:
+        label: "{{ item.label }}"
+      register: dev_environment_verify
+      changed_when: false
+
+    - name: "[DEV-ENV-VERIFY | DEVV003] Show core verification results"
+      ansible.builtin.debug:
+        msg: "{{ item.item.label }}: {{ item.stdout_lines }}"
+      loop: "{{ dev_environment_verify.results }}"
+      loop_control:
+        label: "{{ item.item.label }}"
+
+    - name: "[DEV-ENV-VERIFY | DEVV004] Verify the local code-server HTTP health endpoint"
+      become: false
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/healthz
+        method: GET
+        status_code: 200
+        use_proxy: false
+      register: dev_code_server_health
+      until: dev_code_server_health.status | default(0) == 200
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: "[DEV-ENV-VERIFY | DEVV005] Check Codex authentication without exposing account details"
+      become: false
+      ansible.builtin.command:
+        argv: [bash, -lc, 'codex login status']
+      register: dev_codex_login_status
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: "[DEV-ENV-VERIFY | DEVV006] Report authentication readiness"
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Codex reports an authenticated session.' if dev_codex_login_status.rc == 0
+             else 'Codex authentication is not verified. Run codex login --device-auth, then codex login status manually.' }}
+
+    - name: "[DEV-ENV-VERIFY | DEVV007] Verify extension inventory was collected"
+      ansible.builtin.assert:
+        that:
+          - dev_code_server_extensions_missing is defined
+        fail_msg: Run 09-install-code-server-extensions.yaml before this verification file.
+
+    - name: "[DEV-ENV-VERIFY | DEVV008] Report environment readiness and pending work"
+      ansible.builtin.debug:
+        msg:
+          - 'Core code-server and Codex executable checks passed.'
+          - "Missing requested extension versions: {{ dev_code_server_extensions_missing }}"
+          - "Excluded extensions: {{ dev_code_server_extensions_excluded }}"
+          - "Codex login verified: {{ dev_codex_login_status.rc == 0 }}"
+          - 'Core installation success does not imply that all extensions or authentication are ready.'
+
+    - name: "[DEV-ENV-VERIFY | DEVV009] Optionally enforce exact extension installation"
+      ansible.builtin.assert:
+        that:
+          - dev_code_server_extensions_missing | length == 0
+        fail_msg: "Missing exact extension versions: {{ dev_code_server_extensions_missing }}"
+      when: dev_extensions_strict | default(false) | bool
+
+    - name: "[DEV-ENV-VERIFY | DEVV010] Optionally require Codex authentication"
+      ansible.builtin.assert:
+        that:
+          - dev_codex_login_status.rc == 0
+        fail_msg: Codex authentication is not verified. Complete device authentication manually.
+      when: dev_codex_auth_required | default(false) | bool
+
+- name: "[DEV-ENV-VERIFY | DEVV011] Explain check-mode limitations"
+  ansible.builtin.debug:
+    msg: Check mode skips code-server and Codex installation scripts, configuration, extension installation and live verification.
+  when: ansible_check_mode
