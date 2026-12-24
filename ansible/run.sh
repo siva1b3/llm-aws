@@ -32,9 +32,9 @@ gh auth login
 
 
 
-git config --global user.name "YOUR_NAME"
-git config --global user.email "YOUR_GITHUB_EMAIL"
-git config --global init.defaultBranch main
+git config --global user.name "siva_naga_babu"
+git config --global user.email "siva_naga_babu@office.com"
+# git config --global init.defaultBranch main
 
 
 git config --global --list
